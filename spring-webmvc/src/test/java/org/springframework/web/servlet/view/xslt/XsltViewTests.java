@@ -33,8 +33,12 @@ import org.dom4j.Document;
 import org.dom4j.Element;
 import org.dom4j.io.SAXReader;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.xml.sax.SAXException;
 
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationContextException;
 import org.springframework.context.support.StaticApplicationContext;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
@@ -44,6 +48,7 @@ import org.springframework.web.testfixture.servlet.MockHttpServletResponse;
 import static java.util.Collections.emptyMap;
 import static java.util.Collections.singletonMap;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 /**
@@ -155,6 +160,51 @@ public class XsltViewTests {
 
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"/org/springframework/web/servlet/view/xslt/../xslt/products.xsl",
+			"/org/springframework/web/servlet/view/xslt/..\\xslt/products.xsl",
+			"/org/springframework/web/servlet/view/xslt/%2e%2e/xslt/products.xsl",
+			"/org/springframework/web/servlet/view/xslt/%2E%2E%2Fxslt/products.xsl",
+			"/org/springframework/web/servlet/view/xslt/..%5cxslt/products.xsl",
+			"/org/springframework/web/servlet/view/xslt/%252e%252e/xslt/products.xsl",
+			"classpath:org/springframework/web/servlet/view/xslt/../xslt/products.xsl",
+			" "})
+	public void invalidStylesheetLocation(String location) {
+		assertThatExceptionOfType(ApplicationContextException.class)
+				.isThrownBy(() -> getXsltView(location))
+				.withMessageStartingWith("Invalid XSLT stylesheet location");
+	}
+
+	@Test
+	public void classpathStylesheetLocation() throws Exception {
+		XsltView view = getXsltView("classpath:org/springframework/web/servlet/view/xslt/products.xsl");
+		assertStylesheetRenders(view);
+	}
+
+	@Test
+	public void fileUrlStylesheetLocation() throws Exception {
+		String location = new ClassPathResource(HTML_OUTPUT).getFile().toURI().toString();
+		assertThat(location).startsWith("file:");
+		XsltView view = getXsltView(location);
+		assertStylesheetRenders(view);
+	}
+
+	@Test
+	public void webInfStylesheetLocation() throws Exception {
+		StaticApplicationContext context = new StaticApplicationContext();
+		context.addProtocolResolver((location, resourceLoader) ->
+				(location.equals("/WEB-INF/xsl/products.xsl") ? new ClassPathResource(HTML_OUTPUT) : null));
+		XsltView view = getXsltView("/WEB-INF/xsl/products.xsl", context);
+		assertStylesheetRenders(view);
+	}
+
+	private void assertStylesheetRenders(XsltView view) throws Exception {
+		Source source = new StreamSource(getProductDataResource().getInputStream());
+		view.render(singletonMap("someKey", source), this.request, this.response);
+		assertHtmlOutput(this.response.getContentAsString());
+	}
+
 	private org.w3c.dom.Document getDomDocument() throws ParserConfigurationException, SAXException, IOException {
 		DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
 		DocumentBuilder builder = dbf.newDocumentBuilder();
@@ -195,9 +245,13 @@ public class XsltViewTests {
 	}
 
 	private XsltView getXsltView(String templatePath) {
+		return getXsltView(templatePath, new StaticApplicationContext());
+	}
+
+	private XsltView getXsltView(String templatePath, ApplicationContext context) {
 		XsltView view = new XsltView();
 		view.setUrl(templatePath);
-		view.setApplicationContext(new StaticApplicationContext());
+		view.setApplicationContext(context);
 		view.initApplicationContext();
 		return view;
 	}
